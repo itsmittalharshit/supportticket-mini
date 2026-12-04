@@ -32,22 +32,6 @@ Tested on 112 emails the models never saw during training.
 2. **SFT and KD are statistically tied here.** On category, the two students disagreed on only 2 emails (McNemar p = 0.50). On all four fields, p = 1.0. With 112 test emails, the small gaps in the table are noise.
 3. **Distillation copies the teacher's *habits*, not just its knowledge.** My training labels were compact JSON (`{"category": ...`). The teacher naturally writes indented JSON (`{` + newline). The KD student picked up the teacher's indented style on **100%** of test emails, even though every hard label was compact. Its output is still valid, but 13% longer, so it is slower per ticket.
 
----
-
-## How the project works
-
-```mermaid
-flowchart LR
-    A[Random spec<br/>category, urgency,<br/>sentiment, location, style] --> B[Teacher 3B<br/>writes an email]
-    B --> C[Teacher 3B<br/>extracts JSON]
-    C --> D[(560 examples<br/>448 train / 112 test)]
-    D --> E[SFT student<br/>cross-entropy only]
-    D --> F[Teacher top-20<br/>soft targets cached]
-    F --> G[KD student<br/>cross-entropy + KL]
-    D --> H[Zero-shot student<br/>no training]
-    E & G & H --> I[Evaluation on<br/>112 test emails]
-```
-
 **The task.** Input is a customer email. Output is:
 
 ```json
