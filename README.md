@@ -1,5 +1,5 @@
 # SupportTicket-Mini
-### Supervised Fine-Tuning vs Knowledge Distillation on a 1.5B language model — built from scratch on a MacBook Air
+### Supervised Fine-Tuning vs Knowledge Distillation on a 1.5B language model:
 
 I taught a small language model (**Qwen2.5-1.5B-Instruct**) to read messy customer complaint emails and turn them into clean, structured JSON. I trained it in two different ways and compared them fairly:
 
@@ -9,8 +9,6 @@ I taught a small language model (**Qwen2.5-1.5B-Instruct**) to read messy custom
 The goal was **learning**, not showing off. So there is no PEFT, no Hugging Face `Trainer`, no TRL. I wrote LoRA, the training loop, both loss functions and the evaluation myself, in plain PyTorch. `transformers` is only used to load the model weights and the tokenizer.
 
 Everything ran on a **MacBook Air M4 (256 GB)** using Apple's GPU (MPS).
-
----
 
 ## Results in one table
 
@@ -79,26 +77,8 @@ Labels come from fixed lists, so accuracy can actually be measured:
 | **Same settings for SFT and KD** | Same data, same validation split, same LoRA size, same learning rate, same epochs, same seed, same batch order. The **only** difference is the loss function. |
 | **LoRA written by hand** | So I understand exactly which weights train and why it fits in memory. |
 
----
 
-## Setup
 
-**Hardware:** MacBook Air M4, 256 GB SSD, Apple GPU via PyTorch MPS.
-**Python:** 3.15 (3.11+ works).
-
-```bash
-git clone https://github.com/<your-username>/supportticket-mini.git
-cd supportticket-mini
-python3 -m venv .venv
-source .venv/bin/activate
-pip install --upgrade pip
-pip install -r requirements.txt
-
-# Check the Apple GPU is visible (should print True)
-python -c "import torch; print(torch.backends.mps.is_available())"
-```
-
-The models download automatically from Hugging Face the first time (about 3 GB for the student and 6 GB for the teacher). No login is needed.
 
 ### Run order
 
@@ -143,9 +123,7 @@ supportticket-mini/
     └── results.json        # final metrics table
 ```
 
-Why `common.py` and `train_utils.py` exist: if the training prompt and the evaluation prompt differ by even one word, the results don't count. Both training scripts must also prepare data in exactly the same way. Keeping that code in one place prevents silent mismatches.
 
----
 
 ## Step by step: what each output taught me
 
@@ -177,12 +155,6 @@ layers: 28 | hidden size: 1536 | query heads: 12 | key/value heads: 2 | config v
 - There are 12 query heads but only 2 key/value heads. This is *grouped-query attention*: it saves memory, which is why `k_proj` outputs only 256 numbers while `q_proj` outputs 1536.
 - The config vocab (151,936) is bigger than the real vocab (151,665). The embedding table is padded with unused rows to a GPU-friendly size.
 
-**Logits are the model's real output.**
-```
-logits shape: (1, 176, 151936)
-```
-That's one score for every vocabulary token, at every position: "what comes next here?"
-
 **Temperature, the key idea behind distillation:**
 ```
 T=0.5: [('```', 0.877), ('{\n', 0.119), ('-', 0.005), ...]
@@ -193,8 +165,6 @@ T=4.0: [('```', 0.009), ('{\n', 0.007), ('-', 0.005), ...]
 - At low T the top token takes almost everything.
 - At T=2 you can see the runner-up tokens. This is the "dark knowledge": what the model *almost* said. Soft targets pass this on to the student, while a hard label only says "the answer is X".
 - At T=4 the probability is spread across all 151,936 tokens and the signal turns into noise. **That's why distillation normally uses T≈2, and so did I.**
-
-**`generate()` is not magic.** A 6-line loop (run the model → take the top token → append → repeat until `<|im_end|>`) produces the same text.
 
 **The untrained student is decent but messy:**
 ````
@@ -208,19 +178,11 @@ T=4.0: [('```', 0.009), ('{\n', 0.007), ('-', 0.005), ...]
 ````
 The content is reasonable, but it wraps the JSON in markdown code fences even though the prompt says "no markdown". Training needs to fix this.
 
----
-
 ### Step 2 — Making the dataset with the teacher (`02_generate_dataset.py`)
 
 Each example takes two calls to the teacher:
 1. **Write (creative, temperature 0.9):** "Write a customer email about *this* problem, in *this* mood, in *this* style." The spec is chosen by us, with categories cycled so the classes are perfectly balanced. Eight writing styles add variety: blunt, rambling, formal, typos, sarcastic, elderly, bullet points, mixed issues.
 2. **Label (deterministic, greedy):** "Extract the JSON from this email." This is the teacher's answer, and it's what the students learn to copy.
-
-Every example is written to disk immediately, so the script can be stopped and resumed.
-
-**Lesson:** test with 5 examples and *read them* before running 500+.
-
----
 
 ### Step 3 — Checking the data (`03_split.py`, `data_inspect.py`)
 
@@ -245,10 +207,6 @@ most common confusions (asked for -> teacher said):
 - **Urgency and sentiment were chosen randomly and independently.** A spec like "Plan Upgrade + Critical + Angry" doesn't produce an email that actually sounds critical and angry. 30–33% is barely above random guessing (25% for 4 classes), which shows the spec hardly shaped the emails.
 - **Some labels genuinely overlap.** "Refund *for* a billing error": is it Refund Request or Billing Error? Both answers are defensible.
 - **The 3B writer ignored some rules.** It added "Subject:" lines and `[Your Name]` placeholders.
-
-**Lessons:**
-- Always look at your data before training on it.
-- The spec is a *noisy* ground truth. The main metric has to be **agreement with the teacher**, because that's what both students were trained to do.
 
 Final split: **448 train** (408 for training + 40 for validation) and **112 test**, all classes roughly balanced.
 
@@ -306,7 +264,6 @@ ep 0  step  1/40 | loss 0.3538
 ep 9  step 10/40 | loss 0.0085
 ep 39 step 40/40 | loss 0.0001
 ```
-Yes. If a model can't memorise one example, there's a bug, and a full run would just waste 20 minutes. **Always run this test first.**
 
 **Full run** (408 examples, 2 epochs, micro-batch 1 × accumulation 4 = effective batch 4, LR 2e-4, 204 steps):
 
@@ -315,11 +272,6 @@ Yes. If a model can't memorise one example, there's a bug, and a full run would 
 | Before training | 0.5180 |
 | After epoch 0 | 0.2589 |
 | After epoch 1 | **0.2448** |
-
-- Epoch 0 halved the loss: the model learned the format.
-- Epoch 1 helped a little more, and validation loss was still falling, so there was no overfitting.
-- The training loss jumps around from step to step (0.09–0.38) because each step only averages 4 examples. Only the trend matters.
-- The loss can't reach zero on new emails, because `action_required` can be worded many valid ways and some labels are judgement calls.
 
 GPU memory stayed flat at 4.5–5.7 GB, about 6 seconds per step, ~22.5 minutes in total.
 
@@ -350,7 +302,6 @@ ep 1 step  200/204 | loss 0.1331 | lr 2.33e-07 | 1273s | GPU mem 4.6 GB
 ### Step 6 — Saving the teacher's soft targets (`06_cache_teacher.py`)
 
 Running the teacher (6 GB) and training the student (5 GB) at the same time would push a 16 GB Mac into swap. So I ran the teacher **once**:
-- I fed it the exact same token sequence the student trains on. This is called teacher-forcing.
 - At every answer position, I saved its **top 20 token IDs and raw scores**.
 
 ```
@@ -362,30 +313,16 @@ teacher's first-choice token at answer position 0: [('{\n', 448)]
 
 - **95.6% coverage:** the top 20 tokens hold almost all of the teacher's probability, so K=20 is enough.
 - **94.8% top-1 agreement:** the teacher's favourite next token is our target token almost everywhere. That makes sense, because the targets *are* the teacher's answers.
-- **The first choice is always `{\n`.** The teacher doesn't use code fences (good), but it wants indented, multi-line JSON, while my targets are compact one-line JSON (`{"`). So at position 0 the two losses will pull in different directions:
-  - cross-entropy says "write `{"`";
-  - the teacher's soft targets say "write `{` + newline".
-
-  That turned out to matter a lot (see Step 8).
+- **The first choice is always `{\n`.** The teacher doesn't use code fences (good), but it wants indented, multi-line JSON, while my targets are compact one-line JSON (`{"`).
 
 ---
 
 ### Step 7 — Distillation training (`07_train_kd.py`)
 
-At every answer position:
-```
-teacher:  p     = softmax(teacher_top20_logits / T)
-student:  log q = log_softmax(student_logits / T)   (over the full vocab, read at the teacher's 20 tokens)
-KL(p‖q) = Σ p · (log p − log q)
-loss    = α · CrossEntropy(hard label)  +  (1 − α) · T² · KL          with α = 0.5, T = 2
-```
-
-The **T²** factor (from Hinton et al., 2015) undoes the shrinking of gradients caused by dividing by T. That keeps the two parts of the loss on the same scale.
-
 Every other setting is identical to the SFT run.
 
 ```
-BEFORE training | val CE 0.5180 | val KD 1.5586     ← same starting point as SFT (fair comparison)
+BEFORE training | val CE 0.5180 | val KD 1.5586     
 ===== epoch 0   | val CE 0.2924 | val KD 0.5567 =====
 ===== epoch 1   | val CE 0.2688 | val KD 0.5095 =====
 ```
@@ -425,8 +362,6 @@ ep 1 step  200/204 | CE 0.1706 | KD 0.3802 | lr 2.33e-07 | 1276s | 3.5 GB
 ---
 
 ### Step 8 — Evaluation (`08_evaluate.py`)
-
-**A trick from Step 4:** I attach LoRA once and swap weights between models:
 - zero-shot = LoRA with B = 0, which Test 2 proved is exactly the original model;
 - SFT = load `sft_lora.pt` into the LoRA slots;
 - KD = load `kd_lora.pt` into the slots.
@@ -466,116 +401,5 @@ McNemar (SFT vs KD):
 | `agree_all4` | Are category, urgency, sentiment *and* location all correct? |
 | `cat_vs_spec` | Category vs the original spec (noisy, see Step 3) |
 | `action_f1` | Word overlap between the model's `action_required` and the teacher's |
-
-**What I learned from it:**
-
-1. **Fine-tuning fixed the format completely.** Strict JSON went from 70.5% to 100% (no more code fences), and location from 50.9% to ~91%.
-
-2. **SFT vs KD is a tie.** *McNemar's test* only looks at emails where the two models disagree. If they were equally good, each disagreement would be a coin flip. Getting 0 vs 2 happens 50% of the time by pure chance (p = 0.50), so it isn't evidence that KD is better. The honest conclusion is **"no significant difference at n = 112"**.
-
-3. **Why KD didn't help more here:**
-   - The teacher's top-1 token matched the label 94.8% of the time. When the teacher is that confident, its soft targets are almost the same as the hard labels, so there's little extra knowledge to pass on.
-   - The teacher is only 2× bigger and from the same model family, so there isn't much of a gap to close.
-   - **SFT on teacher outputs is already a form of distillation** (called *sequence-level KD*). So this experiment really compares "sequence-level KD" with "sequence-level + token-level KD", and the second step adds little.
-
-4. **The surprise: KD learned the teacher's style.** KD's `starts_compact` is **0%**. Every KD output starts with `{` + newline, the teacher's indented style, even though *every* training label was compact. I expected the cross-entropy half of the loss to win at that first token, and I was wrong. Two forces pushed the same way: the teacher put most of its probability on `{\n`, and the student already leaned that way before training (zero-shot was 0% compact too). SFT, with hard labels only, overrode that habit completely. The result is still valid JSON, but **13% more tokens per answer** (55.7 vs 49.3), so it's slower per ticket.
-   > **Distillation transfers the teacher's habits, not just its knowledge — including habits your labels were trying to remove.**
-
-5. **"Disagreeing with the teacher" isn't always "wrong".** An elderly customer asking *how to manage* their service was labelled *Slow Speed* by the teacher, *General Inquiry* by SFT, and *Account Access* by KD. SFT is arguably the most correct, yet it gets scored as wrong. The students even scored higher than the teacher on the noisy spec (72.3% / 70.5% vs 67.0%), though at n = 112 the standard error is about ±4 points, so I don't read much into that.
-
-<details>
-<summary>Category disagreements between SFT and KD</summary>
-
-```
-TEACHER: Slow Speed     | SFT: General Inquiry  | KD: Account Access
-  "Dear Sir/Madam, I am finding it hard to understand how to manage my internet service here in Denver..."
-
-TEACHER: Plan Upgrade   | SFT: Billing Error    | KD: Refund Request
-  "hi bro i got my refund so cool lol but uh i was jus checkin here cuz my internet been actin real spazzy..."
-
-TEACHER: Network Outage | SFT: Hardware Failure | KD: Network Outage
-  "hey there sorry about dis mess i got a router zomthing brung me here but it crash ed on me..."
-
-TEACHER: Billing Error  | SFT: Refund Request   | KD: Billing Error
-  "- Hello, - I'm writing from Austin, TX. - My broadband connection was abruptly cut off last week due to unpaid bills..."
-```
-All four are messy, genuinely ambiguous emails. These are exactly the cases where small models disagree.
-</details>
-
----
-
-## Limitations (being honest)
-
-- **Synthetic data.** Every email was written by a 3B model, not by real customers. Real tickets are messier and longer.
-- **Noisy ground truth.** The email writer often drifted from the requested category, and urgency/sentiment were assigned randomly. So "accuracy vs spec" is unreliable, and the main metric is agreement with the teacher.
-- **Small test set (112).** Differences under ~5 points can't be told apart from noise. McNemar confirms this.
-- **One run per method.** With different random seeds the gap between SFT and KD might flip.
-- **Small teacher–student gap (3B → 1.5B).** KD usually helps more when the teacher is much stronger than the student.
-- **Teacher speed was not measured**, so this repo doesn't yet show how much faster the 1.5B student is than the 3B teacher.
-
-## Future work
-
-- [ ] **Masked-KL ablation:** set `MASK_DISAGREE = True` in `07_train_kd.py` to skip the KL term where the teacher's top token differs from the label. I expect `starts_compact` to go back to ~100% with no loss in accuracy, which would prove the style leak comes from those positions.
-- [ ] **Measure the teacher** on the test set (tokens/second, average length) to show the speed gain of the smaller student.
-- [ ] **Hand-label the 112 test categories** to get a real gold standard (`cat_vs_gold` is already supported in `08_evaluate.py`).
-- [ ] **Try α = 0.3 or 0.7 and T = 1 or 3.**
-- [ ] **Run 3 seeds per method** and report mean ± spread.
-- [ ] **Bigger teacher** (Qwen2.5-7B on a machine with more memory) to see whether a bigger gap makes KD win.
-- [ ] **Batched generation with left-padding** to speed up evaluation.
-
----
-
-## Problems I hit and how I fixed them
-
-| Problem | Cause | Fix |
-|---|---|---|
-| `LocalEntryNotFoundError` when loading the tokenizer | `HF_HUB_OFFLINE=1` was left in `~/.zshrc` from an older project, so Hugging Face wasn't allowed to download | Commented the line out in `~/.zshrc` and fully quit VS Code (Cmd+Q). VS Code only reads environment variables when it starts. |
-| `PermissionError at /Volumes/Harshit_SSD` | `HF_HOME` pointed the model cache at an external SSD that couldn't be written to | Commented out `HF_HOME` so the cache uses the internal disk (`~/.cache/huggingface`) |
-| Training suddenly became ~30× slower (24 min for 5 steps) | The Mac ran out of RAM and started swapping to disk. An old Python process was also still holding memory. | Killed old processes, turned on gradient checkpointing, used `MICRO_BATCH = 1`, padded lengths to a multiple of 64 (fewer distinct tensor shapes on MPS), called `torch.mps.empty_cache()` after each step, and printed GPU memory each step to watch it |
-| Python 3.15 is very new | Some packages are slow to publish wheels for new Python versions | Installed with `pip install --only-binary=:all:` to fail fast. It worked; a Python 3.12 venv is the backup plan. |
-| `FutureWarning: gradient_checkpointing_enable is deprecated` | Newer `transformers` renamed it | Harmless; `activation_checkpointing_enable` is the new name |
-| `You are sending unauthenticated requests to the HF Hub` | No Hugging Face token set | Harmless for public models |
-
-**Debugging tips I picked up:**
-- Read a Python traceback **from the bottom**: the last line is the real error.
-- Before a long training run, check that the model can memorise one example.
-- When something slowly gets slower, watch the memory.
-
----
-
-## Glossary (simple words)
-
-| Term | Meaning |
-|---|---|
-| **Token** | A piece of text (a word, part of a word, or a symbol) turned into a number |
-| **Logits** | The raw score the model gives every possible next token |
-| **Softmax** | Turns scores into probabilities that add up to 1 |
-| **Temperature (T)** | Divides the scores before softmax. Higher T means a flatter, "softer" distribution |
-| **Hard target** | The one correct answer token |
-| **Soft target** | The teacher's full probability distribution over possible tokens |
-| **Cross-entropy (CE)** | How surprised the model is by the correct answer. Lower is better |
-| **KL divergence** | How different two probability distributions are. 0 means identical |
-| **SFT** | Training on correct answers only (cross-entropy) |
-| **Knowledge distillation (KD)** | Training a small model to copy a big model's probabilities |
-| **LoRA** | Freeze the big weight matrices and train small low-rank add-ons instead |
-| **Gradient accumulation** | Add up gradients over several small batches before one update |
-| **Gradient checkpointing** | Save memory by recomputing some values during the backward pass |
-| **MPS** | Apple's GPU backend for PyTorch (like CUDA for NVIDIA) |
-| **McNemar's test** | Checks whether two models' different answers on the same questions are more than luck |
-
----
-
-## References
-
-- Hinton, Vinyals & Dean (2015). *Distilling the Knowledge in a Neural Network.* — soft targets, temperature, the T² factor
-- Hu et al. (2021). *LoRA: Low-Rank Adaptation of Large Language Models.*
-- Kim & Rush (2016). *Sequence-Level Knowledge Distillation.* — why SFT on teacher outputs is already a form of distillation
-- Models: [Qwen2.5-1.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct) (student), [Qwen2.5-3B-Instruct](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct) (teacher)
-
-## Licence note
-
-The code in this repo is my own. The two models have their own licences: check each model card on Hugging Face before using the model, the generated dataset, or the LoRA weights for anything beyond learning and research.
-
----
 
 *Built by Harshit Mittal as a hands-on learning project — [itsmittalharshit.github.io](https://itsmittalharshit.github.io)*
